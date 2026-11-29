@@ -1,0 +1,12 @@
+[package]
+name = "wl-actions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+common.workspace = true
+wl-expressions.workspace = true
+wl-physics.workspace = true
+wl-mascot.workspace = true
+anyhow.workspace = true

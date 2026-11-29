@@ -1,0 +1,26 @@
+[package]
+name = "shimejictl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "shimejictl"
+path = "src/main.rs"
+
+[dependencies]
+common.workspace = true
+wl-ipc.workspace = true
+wl-config.workspace = true
+wl-expressions.workspace = true
+anyhow.workspace = true
+log.workspace = true
+clap.workspace = true
+nix.workspace = true
+tar.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
+zip.workspace = true
+quick-xml.workspace = true
+qoi.workspace = true

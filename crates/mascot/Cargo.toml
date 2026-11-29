@@ -1,0 +1,16 @@
+[package]
+name = "wl-mascot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+common.workspace = true
+wl-expressions.workspace = true
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+qoi.workspace = true
+tar.workspace = true
+zstd.workspace = true

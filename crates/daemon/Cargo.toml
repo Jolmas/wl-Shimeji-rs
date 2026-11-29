@@ -1,0 +1,26 @@
+[package]
+name = "shimeji-overlayd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "shimeji-overlayd"
+path = "src/main.rs"
+
+[dependencies]
+common.workspace = true
+wl-ipc.workspace = true
+wl-config.workspace = true
+wl-mascot.workspace = true
+wl-actions.workspace = true
+wl-expressions.workspace = true
+wl-environment.workspace = true
+wl-umbriel.workspace = true
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true
+libc = "0.2"
+nix.workspace = true
+tar.workspace = true
+zstd.workspace = true

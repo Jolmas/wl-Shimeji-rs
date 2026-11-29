@@ -1,0 +1,15 @@
+[package]
+name = "wl-environment"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+common.workspace = true
+wl-mascot.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+wayland-protocols-wlr.workspace = true
+anyhow.workspace = true
+rustix = { version = "1", features = ["fs", "event"] }
+log.workspace = true
