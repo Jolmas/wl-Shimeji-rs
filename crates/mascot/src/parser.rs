@@ -487,12 +487,10 @@ fn parse_pose(proto: &Prototype, obj: &serde_json::Map<String, Value>) -> Pose {
     let duration = obj.get("duration").and_then(Value::as_u64).unwrap_or(0) as u32;
 
     let left = proto.atlas.get(image).cloned();
-    let right = if let Some(r) = image_right {
-        proto.atlas.get(r).cloned()
-    } else {
-        left.as_ref()
-            .map(|s| Arc::new(crate::atlas::mirror_sprite(s)))
-    };
+    // Sin `image_right` dejamos el hueco vacío: `Mascot::sprite()` genera el
+    // espejo bajo demanda y lo cachea en el prototipo, compartiendo una copia
+    // entre todas las poses que usan esta imagen.
+    let right = image_right.and_then(|r| proto.atlas.get(r).cloned());
     Pose {
         sprite: [left, right],
         anchor_x,
@@ -846,6 +844,7 @@ struct BehaviorRefJson {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Mascot;
     use std::io::Write;
 
     fn write_json(path: &Path, value: serde_json::Value) {
@@ -1018,6 +1017,35 @@ mod tests {
         assert_eq!(sprite.input_region.y, 2);
         assert_eq!(sprite.input_region.width, 6);
         assert_eq!(sprite.input_region.height, 4);
+    }
+
+    #[test]
+    fn right_facing_sprite_is_mirrored_lazily_and_shared() {
+        let left = Arc::new(Sprite::new(vec![255, 0, 0, 255, 0, 0, 255, 255], 2, 1));
+        let mut proto = Prototype::new("Mirror");
+        proto.animations.push(Animation {
+            condition: None,
+            frames: vec![Pose {
+                sprite: [Some(left), None],
+                ..Pose::default()
+            }],
+            hotspots: Vec::new(),
+        });
+        let proto = Arc::new(proto);
+        assert!(proto.animations[0].frames[0].sprite[1].is_none());
+
+        let mut mascot = Mascot::new(proto.clone(), None, 0, 0, 0.0, 0.0, 1.0, 1.0, 1.0, true, 1);
+        mascot.current_animation = Some(0);
+        mascot.current_pose = Some(0);
+        let right = mascot.sprite().unwrap();
+        assert_eq!(&right.rgba[0..4], &[0, 0, 255, 255]);
+        assert_eq!(&right.rgba[4..8], &[255, 0, 0, 255]);
+
+        // Otra mascota con la misma imagen reutiliza el espejo ya creado.
+        let mut other = Mascot::new(proto, None, 0, 0, 0.0, 0.0, 1.0, 1.0, 1.0, true, 1);
+        other.current_animation = Some(0);
+        other.current_pose = Some(0);
+        assert!(Arc::ptr_eq(&right, &other.sprite().unwrap()));
     }
 
     #[test]

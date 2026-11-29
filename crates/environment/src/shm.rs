@@ -8,6 +8,7 @@
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::fd::AsFd;
+use std::os::unix::fs::FileExt;
 
 use anyhow::{anyhow, Result};
 use rustix::fs::{memfd_create, MemfdFlags};
@@ -91,4 +92,13 @@ pub(crate) fn create_shm_buffer(
     );
     pool.destroy();
     Some((buffer, file))
+}
+
+/// Reescribe un memfd ya existente sin crear un `wl_shm_pool` nuevo ni enviar
+/// otro fd al compositor. Solo se usa después de `wl_buffer.release`, cuando el
+/// compositor ya no está leyendo ese buffer. Evita que Umbriel acumule un fd
+/// nuevo por frame (no cierra los que recibe y su memoria crece sin límite).
+pub(crate) fn rewrite_shm_buffer(file: &File, bytes: &[u8]) -> Result<()> {
+    file.write_all_at(bytes, 0)?;
+    Ok(())
 }

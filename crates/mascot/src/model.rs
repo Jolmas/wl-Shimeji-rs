@@ -7,7 +7,7 @@
 use common::Rect;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Bordes de una caja de colisión; los valores coinciden con el C.
 pub mod border {
@@ -352,6 +352,14 @@ pub struct Prototype {
     pub root_behavior_list: Vec<BehaviorReference>,
     pub atlas: HashMap<String, Arc<Sprite>>,
     pub icon: Option<Arc<Sprite>>,
+    /// Espejos generados bajo demanda, indexados por el sprite de origen.
+    ///
+    /// `Pose::sprite[1]` se deja a `None` cuando el JSON no define
+    /// `image_right`: crear un espejo por pose costaba ~64 KiB × 4805 poses
+    /// con los prototipos de ejemplo. Compartir una copia por imagen mantiene
+    /// el atlas en ~110 MiB en vez de ~420 MiB, y sólo paga por las imágenes
+    /// que realmente se ven mirando a la derecha.
+    pub mirrored: Arc<Mutex<HashMap<usize, Arc<Sprite>>>>,
     pub unlinked: bool,
     pub refcount: usize,
 }
@@ -375,9 +383,23 @@ impl Prototype {
             root_behavior_list: Vec::new(),
             atlas: HashMap::new(),
             icon: None,
+            mirrored: Arc::new(Mutex::new(HashMap::new())),
             unlinked: false,
             refcount: 0,
         }
+    }
+
+    /// Devuelve el espejo horizontal de `sprite`, creándolo la primera vez y
+    /// reutilizándolo para el resto de poses que usan la misma imagen.
+    pub fn mirrored_sprite(&self, sprite: &Arc<Sprite>) -> Arc<Sprite> {
+        let key = Arc::as_ptr(sprite) as usize;
+        let mut mirrored = self.mirrored.lock().unwrap();
+        if let Some(cached) = mirrored.get(&key) {
+            return cached.clone();
+        }
+        let sprite = Arc::new(crate::atlas::mirror_sprite(sprite));
+        mirrored.insert(key, sprite.clone());
+        sprite
     }
 
     pub fn behavior(&self, name: &str) -> Option<usize> {
@@ -673,9 +695,19 @@ impl Mascot {
         let animation = self.current_animation?;
         let pose = self.current_pose?;
         let animation = self.prototype.animation(animation)?;
-        // `Pose::sprite` guarda [izquierda, derecha]; `image_right` ya viene
-        // espejado del parser cuando el JSON no lo define.
-        animation.frames.get(pose)?.sprite[if self.looking_right() { 1 } else { 0 }].clone()
+        // `Pose::sprite` guarda [izquierda, derecha]. Si el JSON no define
+        // `image_right`, la derecha se genera aquí una sola vez por imagen y
+        // se comparte entre poses; no se guarda un espejo por pose al cargar.
+        let frame = animation.frames.get(pose)?;
+        if self.looking_right() {
+            if let Some(sprite) = frame.sprite[1].clone() {
+                return Some(sprite);
+            }
+            return frame.sprite[0]
+                .as_ref()
+                .map(|sprite| self.prototype.mirrored_sprite(sprite));
+        }
+        frame.sprite[0].clone()
     }
 
     /// Posición de la subsuperficie en coordenadas de la salida. La usa el

@@ -65,7 +65,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 
 use wl_mascot::model::{Mascot, Sprite};
 
-use crate::shm::{create_shm_buffer, rgba_to_argb8888_premul};
+use crate::shm::{create_shm_buffer, rewrite_shm_buffer, rgba_to_argb8888_premul};
 use crate::{Environment, WaylandEvent};
 
 const WLR_NAMESPACE: &str = "wl_shimeji";
@@ -294,10 +294,13 @@ struct RenderParams {
 struct BufferSlot {
     buffer: WlBuffer,
     /// Mantiene vivo el memfd mientras el compositor use el buffer.
-    _file: File,
+    file: File,
     width: i32,
     height: i32,
     sprite: Option<std::sync::Arc<Sprite>>,
+    /// `true` tras `wl_buffer.release`: el compositor ya no lee este buffer y
+    /// podemos reescribir su memfd y volver a adjuntarlo sin crear otro fd.
+    released: bool,
 }
 
 /// `seat` y `pointer` se conservan para no liberar los proxies del backend.
@@ -844,8 +847,24 @@ impl App {
         bytes: &[u8],
         sprite: Option<std::sync::Arc<Sprite>>,
     ) -> Option<usize> {
-        // Los buffers liberados por el compositor se reutilizan: el sprite
-        // puede cambiar en cada frame y no queremos crecer sin límite.
+        // Reutiliza el memfd de un slot ya liberado con las mismas dimensiones.
+        // Crear un memfd nuevo en cada frame hacía que Umbriel acumulara un fd
+        // de 64 KiB por buffer (no los cierra al recibir `release`) y creciera
+        // sin límite hasta agotar la RAM.
+        let reusable = self.buffers.iter_mut().enumerate().find(|(_, slot)| {
+            slot.as_ref()
+                .is_some_and(|slot| slot.released && slot.width == width && slot.height == height)
+        });
+        if let Some((id, slot)) = reusable {
+            if let Some(slot) = slot.as_mut() {
+                if rewrite_shm_buffer(&slot.file, bytes).is_ok() {
+                    slot.sprite = sprite;
+                    slot.released = false;
+                    return Some(id);
+                }
+            }
+        }
+
         let id = self
             .buffers
             .iter()
@@ -855,10 +874,11 @@ impl App {
             create_shm_buffer(&self.shm, &self.qh, width, height, bytes, BufferUdata(id))?;
         let slot = Some(BufferSlot {
             buffer,
-            _file: file,
+            file,
             width,
             height,
             sprite,
+            released: false,
         });
         if id == self.buffers.len() {
             self.buffers.push(slot);
@@ -873,7 +893,8 @@ impl App {
         let height = sprite.height.max(1) as i32;
         if let Some(id) = self.buffers.iter().position(|slot| {
             slot.as_ref().is_some_and(|slot| {
-                slot.width == width
+                slot.released
+                    && slot.width == width
                     && slot.height == height
                     && slot
                         .sprite
@@ -881,6 +902,9 @@ impl App {
                         .is_some_and(|s| std::sync::Arc::ptr_eq(s, sprite))
             })
         }) {
+            if let Some(slot) = self.buffers[id].as_mut() {
+                slot.released = false;
+            }
             return Some(id);
         }
         let argb = match rgba_to_argb8888_premul(&sprite.rgba, sprite.width, sprite.height) {
@@ -1353,8 +1377,11 @@ impl Dispatch<WlBuffer, BufferUdata> for App {
         _qh: &QueueHandle<App>,
     ) {
         if matches!(event, wl_buffer::Event::Release) {
-            if let Some(slot) = state.buffers.get_mut(udata.0) {
-                *slot = None;
+            // No soltamos el slot: conservamos el `wl_buffer` y su memfd para
+            // reutilizarlos en el siguiente frame. Antes se ponía a `None` y
+            // `create_buffer` fabricaba un memfd nuevo en cada release.
+            if let Some(slot) = state.buffers.get_mut(udata.0).and_then(Option::as_mut) {
+                slot.released = true;
             }
         }
     }
